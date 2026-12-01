@@ -1,0 +1,42 @@
+app = "rent-direct"
+primary_region = "lhr"
+
+[env]
+  APP_NAME = "Rent Direct"
+  APP_ENV = "production"
+  APP_DEBUG = "false"
+  APP_URL = "https://rent-direct.fly.dev"
+  LOG_CHANNEL = "stderr"
+  LOG_LEVEL = "info"
+  DB_CONNECTION = "sqlite"
+  DB_DATABASE = "/persist/database.sqlite"
+  SESSION_DRIVER = "database"
+  SESSION_SECURE_COOKIE = "true"
+  CACHE_STORE = "database"
+  QUEUE_CONNECTION = "database"
+  FILESYSTEM_DISK = "local"
+  # No email is delivered until a real mail provider is configured.
+  MAIL_MAILER = "log"
+
+# SQLite and uploads live on this volume, so the app runs on a single Machine.
+[[mounts]]
+  source = "rent_direct_data"
+  destination = "/persist"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/up"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
