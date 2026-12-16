@@ -4,34 +4,37 @@ namespace Database\Seeders;
 
 use App\Enums\ListingArea;
 use App\Enums\ListingType;
+use App\Enums\UserRole;
+use App\Enums\VerificationStatus;
 use App\Models\Listing;
 use App\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use RuntimeException;
 
 class DatabaseSeeder extends Seeder
 {
+    private const DEMO_NOTICE = 'Demo listing. These details do not describe a real vacancy, and the photos show other buildings.';
+
     /**
-     * Seed demo accounts and homes for local development. Every account uses
-     * the password "password", so this refuses to run in production. Running it
-     * again adds whatever is missing without duplicating accounts or homes.
+     * Seed an administrator, tenants (students), a landlord and demo homes.
+     * Accounts use the password "password" locally. In production each new
+     * account gets a random password, printed once. Running it again adds
+     * whatever is missing without duplicating accounts or homes.
+     *
+     * This avoids model factories because Faker is not installed in production.
      */
     public function run(): void
     {
-        if (app()->isProduction()) {
-            $this->command?->warn('Demo data is not seeded in production.');
+        $this->demoAccount('admin@example.com', 'Demo Admin', UserRole::Admin);
+        $this->demoAccount('student@example.com', 'Demo Student', UserRole::Student);
+        $this->demoAccount('student2@example.com', 'Demo Student Two', UserRole::Student);
+        $this->demoAccount('student3@example.com', 'Demo Student Three', UserRole::Student);
 
-            return;
-        }
-
-        User::query()->firstWhere('email', 'admin@example.com')
-            ?? User::factory()->admin()->create(['name' => 'Demo Admin', 'email' => 'admin@example.com']);
-        User::query()->firstWhere('email', 'student@example.com')
-            ?? User::factory()->verified()->create(['name' => 'Demo Student', 'email' => 'student@example.com']);
-
-        $landlord = User::query()->firstWhere('email', 'landlord@example.com')
-            ?? User::factory()->landlord()->verified()->create(['name' => 'Demo Landlord', 'email' => 'landlord@example.com']);
+        $landlord = $this->demoAccount('landlord@example.com', 'Demo Landlord', UserRole::Landlord);
 
         $homes = [
             ['Modern self-con room', 'Stateline Junction', ListingType::SelfCon, ListingArea::SouthGate, 85000, 7.2940, 5.1405, ['apartment-above-shop-accra', 'apartment-bedroom']],
@@ -75,8 +78,9 @@ class DatabaseSeeder extends Seeder
 
         foreach ($homes as [$title, $address, $type, $area, $rent, $latitude, $longitude, $photos]) {
             $listing = $landlord->listings()->firstWhere('title', $title)
-                ?? Listing::factory()->for($landlord, 'landlord')->create([
+                ?? $landlord->listings()->create([
                     'title' => $title,
+                    'description' => self::DEMO_NOTICE,
                     'address' => $address,
                     'type' => $type,
                     'area' => $area,
@@ -89,6 +93,61 @@ class DatabaseSeeder extends Seeder
                 $this->addDemoPhotos($listing, $photos);
             }
         }
+    }
+
+    /**
+     * Find a demo account, or create it with a verified email and, unless it is
+     * an administrator, approved placeholder verification details.
+     *
+     * An existing account is only reused if its email is verified and its role
+     * matches, so someone who registered a demo address first gains nothing.
+     */
+    private function demoAccount(string $email, string $name, UserRole $role): User
+    {
+        $user = User::query()->firstWhere('email', $email);
+
+        if ($user !== null) {
+            if (! $user->hasVerifiedEmail() || $user->role !== $role) {
+                throw new RuntimeException("{$email} belongs to an account this seeder did not create. Remove it, then seed again.");
+            }
+
+            return $user;
+        }
+
+        $password = app()->isProduction() ? Str::password(20, symbols: false) : 'password';
+
+        $user = DB::transaction(function () use ($email, $name, $role, $password): User {
+            $user = User::query()->forceCreate([
+                'name' => $name,
+                'email' => $email,
+                'password' => $password,
+                'role' => $role,
+                'email_verified_at' => now(),
+            ]);
+
+            if ($role !== UserRole::Admin) {
+                $user->verification()->forceCreate([
+                    'status' => VerificationStatus::Approved,
+                    'reviewed_at' => now(),
+                    ...($role === UserRole::Landlord ? [
+                        'nin' => '00000000000',
+                        'property_document_path' => 'verifications/example/property.pdf',
+                        'ownership_proof_path' => 'verifications/example/ownership.pdf',
+                    ] : [
+                        'matric_number' => "DEMO/25/{$user->id}",
+                        'student_id_path' => 'verifications/example/student-id.jpg',
+                    ]),
+                ]);
+            }
+
+            return $user;
+        });
+
+        if (app()->isProduction()) {
+            $this->command?->line("{$email}  {$password}");
+        }
+
+        return $user;
     }
 
     /**
@@ -112,7 +171,7 @@ class DatabaseSeeder extends Seeder
         }
 
         $listing->update([
-            'description' => "Demo listing for local development. These details do not describe a real vacancy, and the photos show other buildings.\n\nPhotos: ".implode('; ', $attributions).'.',
+            'description' => self::DEMO_NOTICE."\n\nPhotos: ".implode('; ', $attributions).'.',
         ]);
     }
 }
